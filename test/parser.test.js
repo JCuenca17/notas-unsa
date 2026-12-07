@@ -47,5 +47,34 @@ assert.strictEqual(P.probAprobar(21, 12, 3), 0);
 assert.ok(Math.abs(P.probAprobar(12, 12, 3) - 0.5) < 0.05);
 assert.ok(P.probAprobar(8, 14, 3) > P.probAprobar(12, 14, 3));
 
+// Examen sustitutorio: se lee aparte (pesa 0 %) y reemplaza al examen más bajo si lo mejora
+const ts = [
+  '1. CURSO BETA EVAL. CONTINUA 1 A 12 20% No',
+  '2. CURSO BETA EXAMEN 1 A 06 10% No',
+  '3. CURSO BETA EXAMEN 2 A 14 20% No',
+  '4. CURSO BETA EXAMEN SUSTITUTORIO SEMESTRAL 2026-II A 16 0% No'
+].join('\n');
+const cs = P.parsear(ts).cursos;
+assert.strictEqual(cs.length, 1);
+assert.deepStrictEqual(cs[0].sustitutorio, { nota: 16, ausente: false });
+assert.ok(!cs[0].evaluaciones.some(e => /sust/i.test(e.nombre)), 'el sustitutorio no es una evaluación con peso');
+const ap = P.aplicarSustitutorio(cs[0], {});
+assert.strictEqual(ap.cambio.id, 'EX1');
+assert.ok(ap.cambio.aplicado);
+assert.ok(Math.abs(ap.cambio.ganancia - 1) < 1e-9);           // (16 - 6) × 10 %
+assert.ok(Math.abs(P.calcular(ap.curso, 10.5).acumulado - (P.calcular(cs[0], 10.5).acumulado + 1)) < 1e-9);
+
+// Si el sustitutorio es menor que todos los exámenes, no cambia nada
+const cb = P.parsear(ts.replace('A 16 0%', 'A 05 0%')).cursos[0];
+const ap2 = P.aplicarSustitutorio(cb, {});
+assert.strictEqual(ap2.cambio.aplicado, false);
+assert.strictEqual(ap2.curso, cb);
+
+// Con un examen pendiente simulado más bajo, reemplaza a ese
+const cc = { id: 'x', evaluaciones: [{ id: 'EX1', tipo: 'EX', nota: 15, peso: 10, publicada: true }, { id: 'P0', tipo: 'EX', nota: null, peso: 30, publicada: false }], sustitutorio: { nota: 18 } };
+const ap3 = P.aplicarSustitutorio(cc, { P0: 8 });
+assert.strictEqual(ap3.cambio.id, 'P0');
+assert.strictEqual(ap3.supuestos.P0, 18);
+
 assert.strictEqual(P.parsear('hola').cursos.length, 0);
 console.log('OK: todas las pruebas pasan');

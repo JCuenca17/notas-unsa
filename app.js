@@ -256,7 +256,7 @@
       var nombre = p.nombre || ('Nota ' + (i + 1));
       suma += p.peso;
       if (p.peso > 0) {
-        evs.push({ id: 'P' + i, nombre: nombre, nota: null, peso: p.peso, publicada: false });
+        evs.push({ id: 'P' + i, nombre: nombre, tipo: p.clave ? p.clave.slice(0, 2) : (/examen/i.test(nombre) ? 'EX' : 'OT'), nota: null, peso: p.peso, publicada: false });
         if (p.nota != null) sup['P' + i] = p.nota;
       }
       return { nombre: nombre, peso: p.peso, nota: p.nota };
@@ -265,7 +265,7 @@
     if (resto - suma > 0.01) evs.push({ id: 'RESTO', nombre: 'Sin asignar', nota: null, peso: resto - suma, publicada: false });
 
     return {
-      curso: { id: c.id, nombre: c.nombre, grupo: c.grupo, evaluaciones: evs },
+      curso: { id: c.id, nombre: c.nombre, grupo: c.grupo, evaluaciones: evs, sustitutorio: c.sustitutorio },
       sup: sup, resto: resto, suma: suma, filas: filas, guardado: !!estado.pendientes[c.id]
     };
   }
@@ -281,7 +281,9 @@
     var sd = P.dispersion(cursos);
     var res = cursos.map(function (c) {
       var a = armarCurso(c);
-      return { a: a, r: P.calcular(a.curso, meta, a.sup) };
+      // El sustitutorio reemplaza al examen más bajo antes de calcular.
+      var s = P.aplicarSustitutorio(a.curso, a.sup);
+      return { a: a, sust: s.cambio, cursoCalc: s.curso, r: P.calcular(s.curso, meta, s.supuestos) };
     });
     var conNota = res.filter(function (x) { return x.r.promedio != null; });
     var general = conNota.length ? conNota.reduce(function (s, x) { return s + x.r.promedio; }, 0) / conNota.length : 12;
@@ -296,7 +298,7 @@
         if (r.promedio != null && r.promedio >= meta) cuenta.arriba++;
       }
       var prob = r.pesoLibre > 0 ? P.probAprobar(r.necesita, r.promedio != null ? r.promedio : general, sd) : null;
-      return tarjeta(x.a, r, meta, prob, cerrado);
+      return tarjeta(x.a, r, meta, prob, cerrado, x.sust);
     }).join('');
 
     if (!cursos.length) { $('resumen').innerHTML = ''; return; }
@@ -380,13 +382,17 @@
       '</div></details>';
   }
 
-  function publicadas(c, meta) {
+  function publicadas(c, meta, cb) {
     var lista = c.evaluaciones.filter(function (e) { return e.publicada; });
     var filas = lista.map(function (e) {
       var clase = e.nota == null ? '' : (e.nota >= meta ? 'n-aprob' : 'n-desap');
       var nota = e.nota == null ? 'sin nota' : (e.nota % 1 ? uno(e.nota) : String(e.nota)) + (e.ausente ? '<span class="aus">ausente</span>' : '');
+      if (cb && cb.aplicado && !cb.simulada && cb.id === e.id) { nota = '<s>' + nota + '</s> ' + cb.sust; clase = cb.sust >= meta ? 'n-aprob' : 'n-desap'; }
       return '<tr><td>' + esc(e.nombre) + '</td><td class="der">' + pct(e.peso) + '</td><td class="der ' + clase + '">' + nota + '</td></tr>';
     }).join('');
+    if (c.sustitutorio && c.sustitutorio.nota != null) {
+      filas += '<tr><td>Examen sustitutorio</td><td class="der">reemplaza</td><td class="der ' + (c.sustitutorio.nota >= meta ? 'n-aprob' : 'n-desap') + '">' + c.sustitutorio.nota + '</td></tr>';
+    }
     var clave = 'pub-' + c.id;
     return '<details class="plegable" data-plegable="' + esc(clave) + '"' + (abiertos[clave] ? ' open' : '') + '>' +
       '<summary>Notas publicadas <small>' + lista.length + '</small></summary>' +
@@ -394,7 +400,16 @@
       '</details>';
   }
 
-  function tarjeta(x, r, meta, prob, cerrado) {
+  function lineaSust(cb) {
+    if (!cb) return '';
+    var txt;
+    if (cb.sinExamen) txt = 'Sustitutorio: <b>' + cb.sust + '</b>. Reemplazará a tu examen más bajo cuando haya notas de examen.';
+    else if (cb.aplicado) txt = 'Tu sustitutorio (<b>' + cb.sust + '</b>) reemplaza a ' + esc(cb.nombre) + (cb.simulada ? ' (tu nota simulada de ' : ' (') + cb.antes + '): <b>+' + uno(cb.ganancia) + '</b> ' + (Math.abs(cb.ganancia - 1) < 0.05 ? 'punto' : 'puntos') + '.';
+    else txt = 'Sustitutorio: <b>' + cb.sust + '</b>. No cambia nada: tu examen más bajo (' + esc(cb.nombre) + ', ' + cb.antes + ') ya es igual o mayor.';
+    return '<p class="sust' + (cb.aplicado ? ' sust-ok' : '') + '">' + txt + '</p>';
+  }
+
+  function tarjeta(x, r, meta, prob, cerrado, cambioSust) {
     var c = x.curso;
     var pos = function (v) { return Math.max(0, Math.min(100, v / 20 * 100)); };
     var final = r.acumulado + r.supuesto;
@@ -424,11 +439,11 @@
     return '<article class="curso ' + tono + '">' +
       '<div class="curso-cab"><h3 class="curso-nombre">' + esc(c.nombre) + '</h3><span class="etiqueta ' + claseEt + '">' + etiqueta + '</span></div>' +
       '<div><div class="nota"><span class="nota-num">' + uno(r.acumulado) + '</span><span class="nota-de">/ 20</span></div>' +
-      '<p class="nota-txt">' + txtNota + '</p></div>' +
+      '<p class="nota-txt">' + txtNota + '</p>' + lineaSust(cambioSust) + '</div>' +
       regla +
       necesitas(r, meta, prob, cerrado) +
       (x.resto > 0.01 ? silabo(c, x) : '') +
-      publicadas(datos.cursos.filter(function (o) { return o.id === c.id; })[0], meta) +
+      publicadas(datos.cursos.filter(function (o) { return o.id === c.id; })[0], meta, cambioSust) +
       '</article>';
   }
 

@@ -8,6 +8,9 @@
 
   // Del final hacia atrás: grupo, nota, peso %, ausente. Lo de la izquierda es "curso + parcial + n.º".
   var FILA = /^(\d+)\.?\s+(.+)\s+(\d+)\s+([A-Z]{1,3})\s+(\S+)\s+(\d+(?:[.,]\d+)?)\s*%\s+(S[IÍ]|NO)\s*$/i;
+  // Examen sustitutorio: no trae n.º de parcial y pesa 0 %, p. ej.
+  // "13. CURSO EXAMEN SUSTITUTORIO SEMESTRAL 2026-II A 20 0% No"
+  var SUST = /^(\d+)\.?\s+(.+?)\s+EXAMEN\s+SUSTITUTORIO\b.*?\s+([A-Z]{1,3})\s+(\S+)\s+(\d+(?:[.,]\d+)?)\s*%\s+(S[IÍ]|NO)\s*$/i;
   var PARCIAL = /^(.*?)\s+(EVAL\.?\s*CONTINUA|EVALUACI[OÓ]N\s+CONTINUA|EXAMEN(?:\s+(?:FINAL|PARCIAL))?|SUSTITUTORIO|PR[AÁ]CTICAS?|TRABAJO|PROYECTO)$/i;
 
   function normalizar(linea) {
@@ -36,6 +39,7 @@
 
   function parsear(texto) {
     var filas = [];
+    var sustitutorios = [];
     var periodo = null;
     var cui = null;
     var lineas = String(texto || '').split(/\r?\n/);
@@ -47,6 +51,14 @@
       if (p) periodo = p[1].replace(/\s+/g, '');
       var cu = /CUI:?\s*(\d{6,12})/i.exec(l);
       if (cu) cui = cu[1];
+
+      var ms = SUST.exec(l);
+      if (ms) {
+        var ausS = /^S/i.test(ms[6]);
+        var notaS = numero(ms[4]);
+        sustitutorios.push({ curso: ms[2].trim(), grupo: ms[3].toUpperCase(), nota: ausS && notaS === null ? 0 : notaS, ausente: ausS });
+        continue;
+      }
 
       var m = FILA.exec(l);
       if (!m) continue;
@@ -90,8 +102,53 @@
       });
     });
 
+    // El sustitutorio no es una evaluación más (pesa 0 %): se guarda aparte en su curso.
+    sustitutorios.forEach(function (s) {
+      var clave = s.curso + '|' + s.grupo;
+      if (!(clave in indice)) {
+        indice[clave] = cursos.length;
+        cursos.push({ id: clave, nombre: titulo(s.curso), grupo: s.grupo, evaluaciones: [] });
+      }
+      cursos[indice[clave]].sustitutorio = { nota: s.nota, ausente: s.ausente };
+    });
+
     cursos.forEach(completarPendientes);
     return { periodo: periodo, cui: cui, cursos: cursos };
+  }
+
+  /*
+   * El examen sustitutorio reemplaza la nota de examen más baja del curso, solo si la mejora.
+   * Considera exámenes publicados y exámenes pendientes con nota simulada.
+   * Con empate en la nota más baja, reemplaza el de mayor peso (el que más suma).
+   * Devuelve el curso y las notas simuladas ya ajustados, y qué cambió.
+   */
+  function aplicarSustitutorio(curso, supuestos) {
+    supuestos = supuestos || {};
+    var s = curso.sustitutorio;
+    if (!s || s.nota == null) return { curso: curso, supuestos: supuestos, cambio: null };
+
+    var menor = null;
+    curso.evaluaciones.forEach(function (e) {
+      if (e.tipo !== 'EX') return;
+      var n = e.nota != null ? e.nota : (supuestos[e.id] != null ? supuestos[e.id] : null);
+      if (n == null) return;
+      if (!menor || n < menor.nota || (n === menor.nota && e.peso > menor.e.peso)) menor = { e: e, nota: n, simulada: e.nota == null };
+    });
+
+    if (!menor) return { curso: curso, supuestos: supuestos, cambio: { sust: s.nota, sinExamen: true, aplicado: false, ganancia: 0 } };
+
+    var cambio = { sust: s.nota, id: menor.e.id, nombre: menor.e.nombre, antes: menor.nota, simulada: menor.simulada, aplicado: false, ganancia: 0 };
+    if (s.nota <= menor.nota) return { curso: curso, supuestos: supuestos, cambio: cambio };
+
+    cambio.aplicado = true;
+    cambio.ganancia = (s.nota - menor.nota) * menor.e.peso / 100;
+    var sup2 = supuestos;
+    var evs = curso.evaluaciones.map(function (e) {
+      if (e !== menor.e) return e;
+      if (menor.simulada) { sup2 = Object.assign({}, supuestos); sup2[e.id] = s.nota; return e; }
+      return Object.assign({}, e, { nota: s.nota, reemplazada: menor.nota });
+    });
+    return { curso: Object.assign({}, curso, { evaluaciones: evs }), supuestos: sup2, cambio: cambio };
   }
 
   /*
@@ -205,7 +262,7 @@
     };
   }
 
-  var api = { parsear: parsear, calcular: calcular, dispersion: dispersion, probAprobar: probAprobar };
+  var api = { parsear: parsear, calcular: calcular, dispersion: dispersion, probAprobar: probAprobar, aplicarSustitutorio: aplicarSustitutorio };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NotasParser = api;
 })(this);

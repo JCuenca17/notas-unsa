@@ -389,3 +389,9 @@ button, a, summary, input, textarea { touch-action: manipulation; -webkit-tap-hi
 .no-encontrada p { color: var(--gris); max-width: 52ch; }
 .nf-acciones { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
 @media (max-width: 720px) { .no-encontrada { padding-block: 48px 56px; } .nf-codigo { font-size: 88px; } }
+
+/* Examen sustitutorio */
+.sust { font-size: 13px; color: var(--gris); margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--linea); }
+.sust.sust-ok { color: var(--tinta); border-left-color: var(--azul); background: var(--azul-suave); border-radius: 0 6px 6px 0; }
+.sust b { font-weight: 700; }
+td s { color: var(--gris); font-weight: 400; margin-right: 4px; }

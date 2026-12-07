@@ -45,6 +45,8 @@ el dominio, hay que arrastrarlo de nuevo.
 ## Cómo calcula
 
 - Nota acumulada = Σ nota × peso de lo publicado.
+- Examen sustitutorio (fila con 0 %): reemplaza la nota de examen más baja del curso si la mejora
+  (incluye exámenes pendientes con nota simulada).
 - Lo que falta = 100 % − pesos publicados. Se propone repartido en enteros (de 5 en 5 si se
   puede) entre las evaluaciones que aún no aparecen, hasta el 3.er parcial; el alumno lo
   corrige con su sílabo.
